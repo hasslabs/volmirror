@@ -23,6 +23,32 @@ pub const DEFAULT_POLL_INTERVAL_MS: i32 = 50;
 /// The narrowest range allowed; anything closer to 0 dB barely attenuates.
 pub const MAX_MIN_DB: f64 = -6.0;
 
+/// Where the gain is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub enum OutputMode {
+    /// A preamp line in Equalizer APO's config. Needs Equalizer APO installed
+    /// on the endpoint, and it is registered per endpoint ID, so it silently
+    /// drops off when Windows re-enumerates the device.
+    #[default]
+    Apo,
+    /// Each application's own session volume on the endpoint. Session volume is
+    /// applied in software upstream of the USB stream, so it reaches outputs the
+    /// device's hardware volume does not. No Equalizer APO needed, but the
+    /// per-application levels in the volume mixer are taken over.
+    Sessions,
+}
+
+impl OutputMode {
+    /// Case-insensitive; anything unrecognised means the default.
+    fn parse(text: &str) -> OutputMode {
+        if text.trim().eq_ignore_ascii_case("sessions") {
+            OutputMode::Sessions
+        } else {
+            OutputMode::Apo
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct Settings {
@@ -38,6 +64,10 @@ pub struct Settings {
     /// Gain at the bottom of the slider. A wider range makes each step coarser;
     /// a narrower one limits how quiet it can go.
     pub min_db: f64,
+
+    /// "Apo" or "Sessions". Missing or unknown means Apo, so files written
+    /// before this setting existed keep working as before.
+    pub mode: OutputMode,
 }
 
 /// What the file may contain. Every field is optional, so a missing key or a
@@ -58,6 +88,8 @@ struct RawSettings {
     poll_interval_ms: Option<i32>,
     #[serde(default)]
     min_db: Option<f64>,
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 impl Default for Settings {
@@ -68,6 +100,7 @@ impl Default for Settings {
             config_dir: DEFAULT_CONFIG_DIR.to_owned(),
             poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
             min_db: DEFAULT_MIN_DB,
+            mode: OutputMode::Apo,
         }
     }
 }
@@ -156,6 +189,7 @@ fn parse(bytes: &[u8]) -> Option<Settings> {
         config_dir: raw.config_dir.unwrap_or(d.config_dir),
         poll_interval_ms: raw.poll_interval_ms.unwrap_or(d.poll_interval_ms),
         min_db: raw.min_db.unwrap_or(d.min_db),
+        mode: raw.mode.as_deref().map(OutputMode::parse).unwrap_or(d.mode),
     })
 }
 
@@ -346,5 +380,27 @@ mod tests {
     fn a_wrong_type_falls_back_to_defaults_entirely() {
         let s = load_json("{ \"DeviceNameContains\": \"Scarlett\", \"PollIntervalMs\": \"fast\" }");
         assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn mode_defaults_to_apo_when_missing_or_unknown() {
+        assert_eq!(load_json("{}").mode, OutputMode::Apo);
+        assert_eq!(load_json(r#"{"Mode":"bogus"}"#).mode, OutputMode::Apo);
+        assert_eq!(load_json(r#"{"Mode":null}"#).mode, OutputMode::Apo);
+    }
+
+    #[test]
+    fn mode_sessions_is_read_case_insensitively() {
+        assert_eq!(load_json(r#"{"Mode":"Sessions"}"#).mode, OutputMode::Sessions);
+        assert_eq!(load_json(r#"{"Mode":" sessions "}"#).mode, OutputMode::Sessions);
+    }
+
+    #[test]
+    fn mode_is_saved_by_name() {
+        let (_dir, path) = setup();
+        let s = Settings { mode: OutputMode::Sessions, ..Default::default() };
+        s.save(&path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains(r#""Mode": "Sessions""#));
+        assert_eq!(Settings::load(&path).mode, OutputMode::Sessions);
     }
 }

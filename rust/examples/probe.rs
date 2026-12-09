@@ -1,5 +1,5 @@
 //! Diagnostics: lists render endpoints, then samples the configured device's
-//! volume and volume.txt side by side for a while.
+//! volume, volume.txt and the session volumes (Sessions mode) side by side.
 //!
 //!     cargo run --example probe -- [seconds]
 
@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use volmirror::device_resolver::{pick_best_match, read_name_from_registry, AudioEndpointInfo};
 use volmirror::fsutil::wide_str;
 use volmirror::settings::Settings;
-use windows::core::PCWSTR;
+use windows::core::{Interface, PCWSTR};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    eConsole, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+    ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED};
 
@@ -45,7 +46,9 @@ fn main() -> windows::core::Result<()> {
         println!("matched: {id}  default: {}", id == default_id_s);
 
         let wide = wide_str(&id);
-        let volume: IAudioEndpointVolume = enumerator.GetDevice(PCWSTR(wide.as_ptr()))?.Activate(CLSCTX_ALL, None)?;
+        let device = enumerator.GetDevice(PCWSTR(wide.as_ptr()))?;
+        let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
+        let sessions: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
         let path = settings.volume_file_path();
 
         // "probe <seconds> <scalar>": set the endpoint volume first, to drive the
@@ -63,7 +66,7 @@ fn main() -> windows::core::Result<()> {
             let scalar = volume.GetMasterVolumeLevelScalar()?;
             let muted = volume.GetMute()?.as_bool();
             let file = std::fs::read_to_string(&path).unwrap_or_default().trim().to_string();
-            let line = format!("scalar={scalar:.3} muted={muted}  file={file}");
+            let line = format!("scalar={scalar:.3} muted={muted}  file={file}  sessions=[{}]", session_levels(&sessions));
             if line != last {
                 println!("{:6.1}s  {line}", start.elapsed().as_secs_f32());
                 last = line;
@@ -79,4 +82,22 @@ fn main() -> windows::core::Result<()> {
         }
     }
     Ok(())
+}
+
+/// "pid:level" for every live session on the endpoint.
+unsafe fn session_levels(manager: &IAudioSessionManager2) -> String {
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(list) = manager.GetSessionEnumerator() else { return String::new() };
+        for i in 0..list.GetCount().unwrap_or(0) {
+            let Ok(control) = list.GetSession(i) else { continue };
+            if control.GetState().is_ok_and(|s| s == AudioSessionStateExpired) {
+                continue;
+            }
+            let pid = control.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId()).unwrap_or(0);
+            let level = control.cast::<ISimpleAudioVolume>().and_then(|v| v.GetMasterVolume()).unwrap_or(-1.0);
+            out.push(format!("{pid}:{level:.4}"));
+        }
+    }
+    out.join(" ")
 }

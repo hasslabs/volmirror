@@ -53,6 +53,22 @@ pub fn to_preamp_line(scalar: f64, muted: bool, min_db: f64) -> String {
     format!("Preamp: {gain:.1} dB")
 }
 
+/// The same curve as the preamp line, as a linear amplitude factor for a
+/// session volume (ISimpleAudioVolume takes amplitude, not dB). Muted, NaN and
+/// the bottom of the slider give 0.
+pub fn to_session_level(scalar: f64, muted: bool, min_db: f64) -> f32 {
+    if muted || scalar.is_nan() {
+        return 0.0;
+    }
+
+    let gain = scalar_to_db(scalar, min_db);
+    if gain.is_nan() || gain <= SILENCE_DB {
+        return 0.0;
+    }
+
+    10f64.powf(gain.min(0.0) / 20.0).clamp(0.0, 1.0) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +195,28 @@ mod tests {
     fn float_slider_values_from_core_audio_format_to_one_decimal() {
         assert_eq!(line(0.2f32 as f64, false), "Preamp: -48.0 dB");
         assert_eq!(line(0.98f32 as f64, false), "Preamp: -1.2 dB");
+    }
+
+    #[test]
+    fn session_level_follows_the_db_curve() {
+        assert_eq!(to_session_level(1.0, false, -60.0), 1.0);
+        // -30 dB is an amplitude of about 0.0316.
+        assert!((to_session_level(0.5, false, -60.0) - 0.031_622_8).abs() < 1e-6);
+        // -6 dB is about half.
+        assert!((to_session_level(0.9, false, -60.0) - 0.501_187).abs() < 1e-5);
+    }
+
+    #[test]
+    fn session_level_is_zero_when_muted_silent_or_unknown() {
+        assert_eq!(to_session_level(0.8, true, -60.0), 0.0);
+        assert_eq!(to_session_level(0.0, false, -60.0), 0.0);
+        assert_eq!(to_session_level(f64::NAN, false, -60.0), 0.0);
+        assert_eq!(to_session_level(0.5, false, f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn session_level_never_exceeds_unity() {
+        assert_eq!(to_session_level(2.0, false, -60.0), 1.0);
+        assert_eq!(to_session_level(1.0, false, 10.0), 1.0);
     }
 }

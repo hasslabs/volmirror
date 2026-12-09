@@ -29,10 +29,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use volmirror::autostart;
 use volmirror::fsutil::wide_str;
 use volmirror::mirror::{Mirror, Notice};
-use volmirror::settings::Settings;
+use volmirror::settings::{OutputMode, Settings};
 use volmirror::watcher::{WatchEvent, Watcher};
 
-use audio::{Audio, Endpoint, VOLUME_PENDING, WM_APP_DEVICES, WM_APP_VOLUME};
+use audio::{Audio, Endpoint, VOLUME_PENDING, WM_APP_DEVICES, WM_APP_SESSIONS, WM_APP_VOLUME};
 
 const WM_APP_TRAY: u32 = WM_APP + 3;
 
@@ -249,14 +249,16 @@ impl App {
     fn poll(&mut self) {
         for _ in 0..2 {
             let (audio, settings) = (&self.audio, self.mirror.settings());
+            let with_sessions = settings.mode == OutputMode::Sessions;
             let event = self.watcher.poll(|| {
-                audio.as_ref()?.open(&settings.device_name_contains, settings.pinned_device_id.as_deref())
+                audio.as_ref()?.open(&settings.device_name_contains, settings.pinned_device_id.as_deref(), with_sessions)
             });
 
             match event {
                 Some(WatchEvent::Changed(reading)) => {
                     let notice = self.mirror.on_volume_changed(reading);
                     self.handle_notice(notice);
+                    self.apply_sessions();
                     break;
                 }
                 Some(WatchEvent::Availability(true)) => continue,
@@ -278,15 +280,27 @@ impl App {
         }
     }
 
+    /// Sessions mode: brings every session on the endpoint to the mirrored
+    /// level. Also run on the retry tick, which catches sessions whose creation
+    /// was missed and undoes level changes made in the volume mixer.
+    fn apply_sessions(&mut self) {
+        let Some(level) = self.mirror.session_level() else { return };
+        if let Some(sessions) = self.watcher.source_mut().and_then(|e| e.sessions()) {
+            sessions.apply(level);
+        }
+    }
+
     fn retry_tick(&mut self) {
         let notice = self.mirror.retry_tick();
         self.handle_notice(notice);
+        self.apply_sessions();
         self.update_tooltip();
     }
 
     fn toggle_pause(&mut self) {
         let notice = self.mirror.toggle_pause();
         self.handle_notice(notice);
+        self.apply_sessions();
         self.update_tooltip();
     }
 
@@ -299,6 +313,15 @@ impl App {
     fn restore_unity_gain(&mut self) {
         // Nothing useful left to do on the way out if this fails.
         let _ = self.mirror.restore_unity_gain();
+
+        // Session volumes outlive the app (Windows remembers them per
+        // application), so leaving them low would make everything quiet with
+        // no visible cause.
+        if self.mirror.mode() == OutputMode::Sessions {
+            if let Some(sessions) = self.watcher.source_mut().and_then(|e| e.sessions()) {
+                sessions.apply(1.0);
+            }
+        }
     }
 
     fn quit(&mut self) {
@@ -404,6 +427,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_APP_DEVICES => {
             with_app(App::on_devices_changed);
+            LRESULT(0)
+        }
+        WM_APP_SESSIONS => {
+            with_app(App::apply_sessions);
             LRESULT(0)
         }
         WM_APP_TRAY => {

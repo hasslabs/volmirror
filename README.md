@@ -127,6 +127,7 @@ where Windows never autostarts them; the script detects this and stops.
 | `ConfigDir` | `C:\Program Files\EqualizerAPO\config` | |
 | `PollIntervalMs` | `50` | Clamped to 10–5000 |
 | `MinDb` | `-60` | Gain at the bottom of the slider. Clamped to −100…−6 |
+| `Mode` | `Apo` | `Apo` or `Sessions` (Rust build only), see below |
 
 Matching is by **name**, not ID, because endpoint IDs are not stable — installing
 Equalizer APO made Windows re-enumerate the device and issue it a fresh GUID,
@@ -136,6 +137,32 @@ VolMirror owns `volume.txt` and nothing else. It adds one `Include:` line to the
 top of `config.txt` and never touches the rest, so your own filters are safe;
 that file is read and written as raw bytes so a non-UTF-8 config cannot be
 mangled.
+
+### Sessions mode: no Equalizer APO
+
+With `"Mode": "Sessions"` the Rust build does not write `volume.txt` at all.
+Instead it sets every application's session volume on the endpoint (the
+per-app sliders in the volume mixer) to the mirrored level, using the same
+dB curve. Session volume is applied in the audio engine, upstream of the USB
+stream, which is why it reaches the S/PDIF output when the hardware volume
+does not.
+
+Why you might want it: Equalizer APO is registered per endpoint ID, and when
+Windows re-enumerates the DAC and issues a new ID, Equalizer APO silently drops
+off and the slider stops doing anything again. Sessions mode needs nothing
+installed in the audio path.
+
+What it costs:
+
+- The volume mixer's per-app levels are taken over. Lowering one app there is
+  undone within half a second.
+- A newly started app can play at its previous level for a moment before it is
+  caught. Windows remembers each app's level, so this is mostly the first run.
+- Equalizer APO's own filters are not used (it can stay installed for EQ; the
+  leftover `volume.txt` is reset to 0 dB on start so it does not attenuate
+  twice).
+
+Quit and logout put every session back to full volume.
 
 ## Limitations
 

@@ -75,6 +75,10 @@ C# one in place:
   `PollIntervalMs` or `MinDb` as the default instead of discarding the whole
   file. When it writes defaults, it leaves out the two computed path properties
   that System.Text.Json adds.
+- **Sessions mode.** `"Mode": "Sessions"` in settings.json sets every
+  application's session volume on the endpoint instead of writing
+  `volume.txt`, so Equalizer APO is not needed. The C# build has no such mode
+  and ignores the key. See the main README.
 - **Installer.** `install.ps1` now installs this build; `install.ps1 -CSharp`
   puts the C# build back.
 

@@ -52,6 +52,11 @@ impl<S: VolumeSource> Watcher<S> {
         self.source.is_some()
     }
 
+    /// The attached source, for the shell to reach what else it carries.
+    pub fn source_mut(&mut self) -> Option<&mut S> {
+        self.source.as_mut()
+    }
+
     /// Adopts a freshly opened endpoint. The next poll reports its reading even
     /// if it equals the one seen before the device went away, so the preamp is
     /// re-mirrored once it returns.

@@ -6,9 +6,9 @@
 use std::io;
 
 use crate::apo_config;
-use crate::preamp::{scalar_to_db, to_preamp_line};
+use crate::preamp::{scalar_to_db, to_preamp_line, to_session_level};
 use crate::preamp_writer::PreampWriter;
-use crate::settings::Settings;
+use crate::settings::{OutputMode, Settings};
 use crate::watcher::VolumeReading;
 
 /// Failures in a row before the user is told. A collision with Equalizer APO's
@@ -51,6 +51,21 @@ impl Mirror {
         &self.settings
     }
 
+    pub fn mode(&self) -> OutputMode {
+        self.settings.mode
+    }
+
+    /// The level every session on the endpoint should have, in Sessions mode.
+    /// None means leave the sessions alone: another mode, paused, or no reading
+    /// yet (a default would blast everything to full volume on startup).
+    pub fn session_level(&self) -> Option<f32> {
+        if self.settings.mode != OutputMode::Sessions || self.paused {
+            return None;
+        }
+        let r = self.latest?;
+        Some(to_session_level(r.scalar as f64, r.muted, self.settings.min_db))
+    }
+
     pub fn is_paused(&self) -> bool {
         self.paused
     }
@@ -66,8 +81,21 @@ impl Mirror {
     /// Returns true once the Include line is known to be in place. Never fails:
     /// Equalizer APO may not be installed yet, or config.txt may not be writable,
     /// and the retry timer keeps asking.
+    ///
+    /// In Sessions mode Equalizer APO is not used, so config.txt is never
+    /// touched. A volume.txt left over from Apo mode is reset to 0 dB once, or
+    /// it would keep attenuating on top of the session volume wherever
+    /// Equalizer APO is still active.
     pub fn try_ensure_include(&mut self) -> bool {
         if self.include_ensured {
+            return true;
+        }
+
+        if self.settings.mode == OutputMode::Sessions {
+            if self.writer.path().is_file() {
+                let _ = self.restore_apo_unity_gain();
+            }
+            self.include_ensured = true;
             return true;
         }
 
@@ -90,7 +118,12 @@ impl Mirror {
         }
     }
 
+    /// Writes volume.txt in Apo mode. In Sessions mode the shell applies
+    /// `session_level` itself, so there is nothing to write.
     pub fn write_current(&mut self) -> Option<Notice> {
+        if self.settings.mode != OutputMode::Apo {
+            return None;
+        }
         let reading = self.latest?;
         let line = to_preamp_line(reading.scalar as f64, reading.muted, self.settings.min_db);
 
@@ -149,7 +182,17 @@ impl Mirror {
     /// Hands the volume back before leaving. The Include line stays live and the
     /// DAC's own volume is inert, so quitting while muted would otherwise leave
     /// the audio silent with no visible cause.
+    ///
+    /// In Sessions mode the shell sets the sessions back to full; the file is
+    /// not Mirror's to touch then.
     pub fn restore_unity_gain(&mut self) -> io::Result<()> {
+        if self.settings.mode != OutputMode::Apo {
+            return Ok(());
+        }
+        self.restore_apo_unity_gain()
+    }
+
+    fn restore_apo_unity_gain(&mut self) -> io::Result<()> {
         self.writer.invalidate();
         // Scalar 1.0 is the top of the slider, i.e. 0 dB; 0.0 would be silence.
         self.writer.write(&to_preamp_line(1.0, false, self.settings.min_db)).map(|_| ())
@@ -514,5 +557,88 @@ mod tests {
         f.break_the_writer();
 
         assert!(f.app.restore_unity_gain().is_err());
+    }
+
+    // ---- Sessions mode ----
+
+    fn sessions_fixture() -> Fixture {
+        let mut f = Fixture::new();
+        f.app.settings.mode = OutputMode::Sessions;
+        f
+    }
+
+    #[test]
+    fn sessions_mode_reports_the_level_and_writes_no_file() {
+        let mut f = sessions_fixture();
+        f.volume_changed(0.5, false);
+
+        assert!((f.app.session_level().unwrap() - 0.031_622_8).abs() < 1e-6);
+        assert!(!f.app.settings.volume_file_path().exists());
+        assert_eq!(f.tooltip(), "VolMirror - -30.0 dB");
+    }
+
+    #[test]
+    fn sessions_mode_has_no_level_before_a_reading_or_while_paused() {
+        let mut f = sessions_fixture();
+        assert_eq!(f.app.session_level(), None);
+
+        f.volume_changed(0.5, false);
+        f.app.toggle_pause();
+        assert_eq!(f.app.session_level(), None);
+
+        f.app.toggle_pause();
+        assert!(f.app.session_level().is_some());
+    }
+
+    #[test]
+    fn sessions_mode_mute_gives_level_zero() {
+        let mut f = sessions_fixture();
+        f.volume_changed(0.8, true);
+
+        assert_eq!(f.app.session_level(), Some(0.0));
+    }
+
+    #[test]
+    fn apo_mode_has_no_session_level() {
+        let mut f = Fixture::new();
+        f.volume_changed(0.5, false);
+
+        assert_eq!(f.app.session_level(), None);
+    }
+
+    #[test]
+    fn sessions_mode_resets_a_leftover_volume_file_once_and_never_touches_config() {
+        let mut f = sessions_fixture();
+        f.app.include_ensured = false;
+        fs::write(f.app.settings.volume_file_path(), "Preamp: -18.0 dB\r\n").unwrap();
+
+        assert!(f.app.try_ensure_include());
+
+        assert_eq!(f.volume_file(), "Preamp: 0.0 dB");
+        assert!(!f.app.settings.config_file_path().exists());
+        assert_eq!(f.tooltip(), "VolMirror - waiting");
+    }
+
+    #[test]
+    fn sessions_mode_without_equalizer_apo_does_not_wait_for_it() {
+        let mut f = sessions_fixture();
+        f.app.include_ensured = false;
+        f.app.settings.config_dir = f.dir.join("not-installed").to_string_lossy().into_owned();
+        f.app.writer = PreampWriter::new(f.app.settings.volume_file_path());
+
+        assert!(f.app.try_ensure_include());
+        assert!(!f.dir.join("not-installed").exists());
+        assert_eq!(f.tooltip(), "VolMirror - waiting");
+    }
+
+    #[test]
+    fn sessions_mode_restore_unity_gain_leaves_the_file_alone() {
+        let mut f = sessions_fixture();
+        fs::write(f.app.settings.volume_file_path(), "Preamp: -18.0 dB\r\n").unwrap();
+        f.volume_changed(0.5, false);
+
+        f.app.restore_unity_gain().unwrap();
+
+        assert_eq!(f.volume_file(), "Preamp: -18.0 dB");
     }
 }
