@@ -362,7 +362,7 @@ mod tests {
   "PinnedDeviceId": null,
   "ConfigDir": "C:\\Program Files\\EqualizerAPO\\config",
   "PollIntervalMs": 50,
-  "MinDb": -60,
+  "MinDb": -35,
   "VolumeFilePath": "C:\\Program Files\\EqualizerAPO\\config\\volume.txt",
   "ConfigFilePath": "C:\\Program Files\\EqualizerAPO\\config\\config.txt"
 }"#,

@@ -88,8 +88,10 @@ takes three or four presses before anything happens — while the bottom of the
 slider is six times more sensitive.
 
 VolMirror therefore reads the slider *position* and applies its own curve,
-linear in dB. Every press is the same size: with the default −60 dB range and
-Windows' 2% step, that is 1.2 dB everywhere. Adjust with `MinDb` — a wider
+linear in dB. Every press is the same size: with the default −35 dB range and
+Windows' 2% step, that is 0.7 dB everywhere. (The default was −60 at first,
+which left the lower half of the slider near-inaudible: 50% was −30 dB before
+the app's own volume. With −35, 50% is −17.5 dB.) Adjust with `MinDb` — a wider
 range makes each step coarser, a narrower one limits how quiet it can go.
 
 ## Install
@@ -126,7 +128,7 @@ where Windows never autostarts them; the script detects this and stops.
 | `PinnedDeviceId` | `null` | Exact endpoint ID, for two identically named devices. Ignored when that endpoint is absent |
 | `ConfigDir` | `C:\Program Files\EqualizerAPO\config` | |
 | `PollIntervalMs` | `50` | Clamped to 10–5000 |
-| `MinDb` | `-60` | Gain at the bottom of the slider. Clamped to −100…−6 |
+| `MinDb` | `-35` | Gain at the bottom of the slider. Clamped to −100…−6 |
 | `Mode` | `Apo` | `Apo` or `Sessions` (Rust build only), see below |
 
 Matching is by **name**, not ID, because endpoint IDs are not stable — installing

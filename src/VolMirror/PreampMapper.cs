@@ -8,9 +8,11 @@ public static class PreampMapper
     /// Gain emitted when muted, and the floor for very low volumes.
     public const double SilenceDb = -100.0;
 
-    /// Gain at the bottom of the slider. Below roughly -60 dB nothing is audible
-    /// anyway, so spending slider travel there only makes the rest coarser.
-    public const double DefaultMinDb = -60.0;
+    /// Gain at the bottom of the slider. -60 was tried first and left the whole
+    /// lower half of the slider near-inaudible (50% was -30 dB, before the app's
+    /// own volume); -35 puts 50% at -17.5 dB and still reaches quiet listening
+    /// levels near the bottom, where 2% is -34.3 dB.
+    public const double DefaultMinDb = -35.0;
 
     /// Maps the slider position to gain, linearly in dB.
     ///
@@ -21,8 +23,8 @@ public static class PreampMapper
     /// is 0.32 dB per keypress near the top - below the threshold of audibility, so
     /// the volume appears to do nothing until the third or fourth press.
     ///
-    /// Linear-in-dB gives the same step everywhere: with minDb -60 and a 2% step,
-    /// every press is 1.2 dB, which is audible across the whole range.
+    /// Linear-in-dB gives the same step everywhere: with minDb -35 and a 2% step,
+    /// every press is 0.7 dB, the same across the whole range.
     public static double ScalarToDb(double scalar, double minDb = DefaultMinDb)
     {
         if (double.IsNaN(scalar))

@@ -3,17 +3,19 @@
 /// Gain emitted when muted, and the floor for very low volumes.
 pub const SILENCE_DB: f64 = -100.0;
 
-/// Gain at the bottom of the slider. Below roughly -60 dB nothing is audible
-/// anyway, so spending slider travel there only makes the rest coarser.
-pub const DEFAULT_MIN_DB: f64 = -60.0;
+/// Gain at the bottom of the slider. -60 was tried first and left the whole
+/// lower half of the slider near-inaudible (50% was -30 dB, before the app's
+/// own volume); -35 puts 50% at -17.5 dB and still reaches quiet listening
+/// levels near the bottom, where 2% is -34.3 dB.
+pub const DEFAULT_MIN_DB: f64 = -35.0;
 
 /// Maps the slider position to gain, linearly in dB.
 ///
 /// Deliberately NOT the dB value Windows reports. Windows derives that from the
 /// device's own volume range, and the UCA202 declares -128 dB as its minimum,
 /// so the top tenth of the slider covers 1.6 dB while the bottom tenth covers
-/// 10.5 dB. Linear-in-dB gives the same step everywhere: with min_db -60 and
-/// Windows' 2% step, every press is 1.2 dB.
+/// 10.5 dB. Linear-in-dB gives the same step everywhere: with min_db -35 and
+/// Windows' 2% step, every press is 0.7 dB.
 pub fn scalar_to_db(scalar: f64, min_db: f64) -> f64 {
     if scalar.is_nan() {
         return SILENCE_DB;
@@ -74,12 +76,23 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    /// The curve tests below were written against a -60 dB range; they test
+    /// the shape, not the default, so they keep it.
+    const MIN_DB: f64 = -60.0;
+
     fn line(scalar: f64, muted: bool) -> String {
-        to_preamp_line(scalar, muted, DEFAULT_MIN_DB)
+        to_preamp_line(scalar, muted, MIN_DB)
     }
 
     fn db(scalar: f64) -> f64 {
-        scalar_to_db(scalar, DEFAULT_MIN_DB)
+        scalar_to_db(scalar, MIN_DB)
+    }
+
+    #[test]
+    fn default_range_puts_half_slider_at_minus_17_5_db() {
+        assert_eq!(DEFAULT_MIN_DB, -35.0);
+        assert_eq!(to_preamp_line(0.5, false, DEFAULT_MIN_DB), "Preamp: -17.5 dB");
+        assert_eq!(to_preamp_line(0.98, false, DEFAULT_MIN_DB), "Preamp: -0.7 dB");
     }
 
     fn close(a: f64, b: f64) -> bool {
