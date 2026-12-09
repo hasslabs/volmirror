@@ -1,14 +1,18 @@
 <#
-    Publishes VolMirror and installs it to %LOCALAPPDATA%\VolMirror, then registers
+    Builds VolMirror and installs it to %LOCALAPPDATA%\VolMirror, then registers
     it to start with Windows.
 
     Installed out of the repo on purpose: publish\ is gitignored, so a git clean
     would delete the very executable the Run key points at.
 
+    Installs the Rust build (rust\, a single exe with no runtime dependency).
+    -CSharp installs the original .NET build instead, e.g. to roll back.
+
     Usage:  .\install.ps1          install / update and enable autostart
+            .\install.ps1 -CSharp  same, with the C# build
             .\install.ps1 -Uninstall
 #>
-param([switch]$Uninstall)
+param([switch]$Uninstall, [switch]$CSharp)
 
 $ErrorActionPreference = 'Stop'
 
@@ -69,15 +73,34 @@ if ($Uninstall) {
     return
 }
 
-Write-Host "Publishing..." -ForegroundColor Cyan
-dotnet publish (Join-Path $PSScriptRoot 'src\VolMirror') -c Release -r win-x64 `
-    --self-contained false -p:PublishSingleFile=true `
-    -o (Join-Path $PSScriptRoot 'publish') | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "publish failed" }
+if ($CSharp) {
+    Write-Host "Publishing the C# build..." -ForegroundColor Cyan
+    dotnet publish (Join-Path $PSScriptRoot 'src\VolMirror') -c Release -r win-x64 `
+        --self-contained false -p:PublishSingleFile=true `
+        -o (Join-Path $PSScriptRoot 'publish') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "publish failed" }
+    $built = Join-Path $PSScriptRoot 'publish\VolMirror.exe'
+}
+else {
+    # rustup adds this to the user PATH, but only for shells started afterwards.
+    $cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
+    if (-not $cargo) { $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
+    if (-not (Test-Path $cargo)) { throw "cargo not found. Install Rust (winget install Rustlang.Rustup) or pass -CSharp." }
+
+    Write-Host "Building the Rust build..." -ForegroundColor Cyan
+    # Built from inside rust\: cargo reads .cargo\config.toml (the static C
+    # runtime) from the working directory, not from --manifest-path, and would
+    # otherwise link vcruntime140.dll dynamically.
+    Push-Location (Join-Path $PSScriptRoot 'rust')
+    try { & $cargo build --release --quiet }
+    finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    $built = Join-Path $PSScriptRoot 'rust\target\release\VolMirror.exe'
+}
 
 Stop-Running
 New-Item -ItemType Directory -Force -Path $target | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'publish\VolMirror.exe') $exe -Force
+Copy-Item $built $exe -Force
 
 # Quoted: the path contains no spaces today, but %LOCALAPPDATA% can.
 Set-ItemProperty -Path $runKey -Name $name -Value ('"{0}"' -f $exe)

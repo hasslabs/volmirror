@@ -1,9 +1,8 @@
 # VolMirror in Rust
 
 A port of the C# tray app in `src/VolMirror/` that does the same thing. It is a
-single native executable and needs no .NET runtime. The C# version is still the
-one `install.ps1` installs; this one sits beside it until it has been tested on
-the real UCA202.
+single native executable and needs no .NET runtime. It is the build
+`install.ps1` installs; the C# build stays in the repo as the fallback.
 
 ## Build
 
@@ -76,8 +75,8 @@ C# one in place:
   `PollIntervalMs` or `MinDb` as the default instead of discarding the whole
   file. When it writes defaults, it leaves out the two computed path properties
   that System.Text.Json adds.
-- **No installer yet.** `install.ps1` publishes the C# build. To try this one,
-  quit the C# app and run `target\release\VolMirror.exe`.
+- **Installer.** `install.ps1` now installs this build; `install.ps1 -CSharp`
+  puts the C# build back.
 
 ## Not verified yet
 

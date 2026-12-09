@@ -96,13 +96,15 @@ range makes each step coarser, a narrower one limits how quiet it can go.
 
 Requires [Equalizer APO](https://sourceforge.net/projects/equalizerapo/),
 enabled on your DAC's endpoint (its Configurator asks, then wants a reboot),
-and the .NET 10 runtime.
+and [Rust](https://rustup.rs) to build it.
 
 ```powershell
 .\install.ps1
 ```
 
-Publishes to `%LOCALAPPDATA%\VolMirror`, registers autostart, and launches it.
+Builds the Rust version (`rust\`, see its README), copies it to
+`%LOCALAPPDATA%\VolMirror`, registers autostart, and launches it.
+`.\install.ps1 -CSharp` installs the original .NET 10 build instead.
 Deliberately not run from the repo — `publish\` is gitignored, so a `git clean`
 would delete the executable Windows starts.
 
