@@ -1,0 +1,4 @@
+# Link the C runtime statically, so VolMirror.exe needs no VC++ redistributable
+# (vcruntime140.dll) and runs on a bare Windows install.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
